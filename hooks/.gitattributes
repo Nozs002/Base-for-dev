@@ -1,0 +1,2 @@
+git/pre-* text eol=lf
+git/commit-msg text eol=lf
