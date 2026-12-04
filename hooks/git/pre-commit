@@ -7,6 +7,10 @@ if head_ref=$(git symbolic-ref --quiet HEAD); then
         exit 1
     fi
     branch=${head_ref#refs/heads/}
+    if git config --get-all base.protectedBranch | grep -Fxq -- "$branch"; then
+        printf 'Base: commits on protected branch %s are blocked.\n' "$branch" >&2
+        exit 1
+    fi
     if ! printf '%s\n' "$branch" | LC_ALL=C grep -Eq '^(task|feature|bug|docs)/[a-z0-9]+(-[a-z0-9]+)*$'; then
         printf 'Base: invalid branch name: %s\nUse task/<slug>, feature/<slug>, bug/<slug>, or docs/<slug> (lowercase kebab-case).\n' "$branch" >&2
         exit 1

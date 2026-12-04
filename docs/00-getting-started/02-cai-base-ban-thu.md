@@ -12,6 +12,21 @@ updated: '2026-12-04'
 
 Chuẩn bị Python trên Windows và một thư mục repo đích mới đã tồn tại. Ví dụ dưới đây chạy trong PowerShell, từ thư mục chứa `base.cmd`. Bản thử dùng thư viện chuẩn của Python.
 
+## Kết nối GitHub khi khởi tạo
+
+Nhấn Enter ở câu hỏi URL để cài cục bộ. Base giữ nguyên cấu hình Git hook. Để kết nối sau, chạy lại với cùng thư mục và cấu hình, thêm `--github`.
+
+Để dùng GitHub, chuẩn bị repo đã tạo, cấu hình tên và email Git, đăng nhập GitHub CLI bằng `gh auth login` và bảo đảm Git có quyền push qua HTTPS. Git hook chạy bằng lệnh `python` trên PATH, cần các thư viện trong [danh sách phụ thuộc của hook](../../hooks/requirements-docs.txt). Khi chạy từ mã nguồn, cài bằng `python -m pip install -r hooks/requirements-docs.txt`.
+
+```powershell
+base init --repo . --github https://github.com/OWNER/REPO
+base init --repo . --github https://github.com/OWNER/REPO --apply
+```
+
+Thay URL ví dụ bằng repo của dự án đích. Với remote rỗng, kế hoạch tạo commit README đầu tiên trên `main`. Với remote có lịch sử, Base dùng nhánh mặc định hiện có. Bản áp dụng cài tài nguyên và Git hook trên `task/init-base`, push rồi mở PR vào nhánh mặc định. URL PR xuất hiện trong terminal. Thêm `--protect-branch` nếu muốn tạo ruleset yêu cầu PR và một approval; thao tác này cần quyền quản trị. Nếu push thành công nhưng mở PR lỗi, sửa quyền rồi chạy lại cùng lệnh từ nhánh khởi tạo.
+
+CLI cho phép xem trước trên `main`; khi cần tạo tệp, `--apply` yêu cầu chuyển nhánh. Với thư mục chỉ làm việc cục bộ chưa dùng Git, có thể chạy bước xem trước và áp dụng ngay.
+
 ## Xem trước và áp dụng
 
 ```powershell
