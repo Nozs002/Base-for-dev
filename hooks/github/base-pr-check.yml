@@ -1,0 +1,46 @@
+name: Base PR checks
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  diff-check:
+    name: Base diff check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout candidate merge
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whitespace and conflict markers
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+          git diff --check "$BASE_SHA" HEAD --
+
+  docs-check:
+    name: Base docs check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout candidate merge
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate documentation
+        shell: bash
+        env:
+          BASE_DOCS_ROOT: ${{ vars.BASE_DOCS_ROOT }}
+          BASE_DOCS_INDEX: ${{ vars.BASE_DOCS_INDEX }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/base-docs"
+          "$RUNNER_TEMP/base-docs/bin/python" -m pip install -r .agent-system/hooks/requirements-docs.txt
+          "$RUNNER_TEMP/base-docs/bin/python" .agent-system/hooks/check-docs.py --ref HEAD

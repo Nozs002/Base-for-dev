@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+if protected=$(git config --get-all base.protectedBranch); then
+    if [ -z "$protected" ]; then
+        printf '%s\n' 'Base: base.protectedBranch requires a branch name.' >&2
+        exit 1
+    fi
+else
+    status=$?
+    if [ "$status" -ne 1 ]; then
+        exit "$status"
+    fi
+    protected=master
+fi
+
+while IFS=' ' read -r local_ref local_oid remote_ref remote_oid; do
+    case "$remote_ref" in
+        refs/heads/*)
+            branch=${remote_ref#refs/heads/}
+            if [ "$branch" = main ] || printf '%s\n' "$protected" | grep -Fxq -- "$branch"; then
+                printf 'Base: direct updates to %s are blocked. Use a pull request; bootstrap the remote branch before installing this hook.\n' "$remote_ref" >&2
+                exit 1
+            fi
+            ;;
+    esac
+    case "$remote_ref:$local_oid" in
+        refs/heads/*:*[!0]*)
+            root=$(git rev-parse --show-toplevel)
+            checker="$root/.agent-system/hooks/check-docs.py"
+            if [ ! -f "$checker" ]; then
+                printf '%s\n' 'Base: docs checker is missing. Restore .agent-system/hooks/check-docs.py before pushing.' >&2
+                exit 1
+            fi
+            if ! command -v python >/dev/null 2>&1; then
+                printf '%s\n' 'Base: Python is required for the documentation check.' >&2
+                exit 1
+            fi
+            docs_root=$(git config --get base.docsRoot || :)
+            docs_index=$(git config --get base.docsIndex || :)
+            python -B "$checker" --ref "$local_oid" --docs-root "${docs_root:-${BASE_DOCS_ROOT:-docs}}" --index "${docs_index:-${BASE_DOCS_INDEX:-00-INDEX.md}}" || exit 1
+            ;;
+    esac
+done
