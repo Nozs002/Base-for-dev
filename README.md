@@ -4,6 +4,17 @@ Base cài hướng dẫn, tài liệu khởi đầu và skill vào repo đích �
 
 ## Chạy bản thử
 
+Tên gói Python là `nozs002-base`, lệnh sau khi cài là `base`. Khi phiên bản đầu tiên được phát hành lên PyPI, có thể chạy từ thư mục dự án đích bằng PowerShell:
+
+```powershell
+uvx --from nozs002-base base init --repo . --project "Lịch hẹn"
+uvx --from nozs002-base base init --repo . --project "Lịch hẹn" --apply
+```
+
+Để dùng thường xuyên, chạy `uv tool install nozs002-base` một lần rồi gọi trực tiếp `base init` với cùng tham số. Để thử trước khi phát hành, chạy `uv tool install .` từ thư mục mã nguồn Base.
+
+### Chạy từ mã nguồn
+
 Chuẩn bị Python 3.10 trở lên trên `PATH` và một thư mục đích mới đã tồn tại. Chạy PowerShell từ thư mục chứa `base.cmd`:
 
 ```powershell

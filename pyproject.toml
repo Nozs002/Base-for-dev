@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nozs002-base"
+version = "0.1.0a1"
+description = "Initialize a software project with Base workflows and skills for Codex"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.urls]
+Repository = "https://github.com/Nozs002/Base-for-dev"
+
+[project.scripts]
+base = "nozs002_base.base:cli"
+
+[tool.hatch.build]
+include = [
+    "/base.py",
+    "/docs/00-getting-started/01-project-info.md",
+    "/docs/01-requirements/00-README.md",
+    "/docs/02-modules/00-MODULE-MAP.md",
+    "/skills/requirements-interview/**/*.md",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"" = "nozs002_base"
