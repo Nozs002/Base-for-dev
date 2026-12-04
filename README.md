@@ -1,30 +1,47 @@
 # Base for Dev
 
-Base cài hướng dẫn, tài liệu khởi đầu và skill vào repo đích để người dùng làm việc với ứng dụng Codex. Bản thử đầu tiên chạy trên Windows bằng Python đã cài trên máy và tập trung vào repo đích mới.
+Base thiết lập hướng dẫn, tài liệu khởi đầu và skill cho dự án đích dùng ứng dụng Codex trên Windows.
 
-## Chạy bản thử
+## Cài CLI trên Windows
 
-Tên gói Python là `nozs002-base`, lệnh sau khi cài là `base`. Khi phiên bản đầu tiên được phát hành lên PyPI, có thể chạy từ thư mục dự án đích bằng PowerShell:
+Chuẩn bị `uv` và PowerShell. Lệnh sau cài đúng Base `1.0.0` từ tag GitHub. Git cần có trên PATH.
 
 ```powershell
-uvx --from nozs002-base base init --repo . --project "Lịch hẹn"
-uvx --from nozs002-base base init --repo . --project "Lịch hẹn" --apply
+uv tool install "git+https://github.com/Nozs002/Base-for-dev.git@v1.0.0"
+base init --help
 ```
 
-Để dùng thường xuyên, chạy `uv tool install nozs002-base` một lần rồi gọi trực tiếp `base init` với cùng tham số. Để thử trước khi phát hành, chạy `uv tool install .` từ thư mục mã nguồn Base.
+Để cài bản mới nhất đang có trên [PyPI](https://pypi.org/project/nozs002-base/), dùng `uv tool install nozs002-base`. Khi `1.0.0` xuất hiện trên PyPI, người đã cài gói từ PyPI và dùng phiên bản không ghim có thể chạy `uv tool upgrade nozs002-base`. Nếu đã cài từ tag GitHub và muốn chuyển sang PyPI, chạy `uv tool install --force nozs002-base` sau khi bản cần dùng xuất hiện trên PyPI.
+
+## Khởi tạo dự án đích
+
+Mở PowerShell tại gốc thư mục dự án đích. Lệnh đầu hiển thị kế hoạch. Thêm `--apply` để áp dụng, rồi xác nhận khi được hỏi.
+
+```powershell
+base init --repo . --project "Lịch hẹn"
+base init --repo . --project "Lịch hẹn" --apply
+```
+
+Nhấn Enter khi được hỏi URL GitHub để cài cục bộ. Nếu đang ở nhánh `main` và kế hoạch cần ghi tệp, hãy chuyển sang nhánh làm việc trước khi áp dụng cục bộ.
+
+### Kết nối GitHub
+
+Chuẩn bị repo GitHub đã tạo, Git có quyền push qua HTTPS, GitHub CLI đã đăng nhập bằng `gh auth login` và Python trên PATH có `markdown-it-py` cùng `PyYAML` để chạy hook kiểm tra tài liệu. Thay URL ví dụ bằng URL của dự án đích. Xem [hướng dẫn cài và xử lý xung đột](docs/00-getting-started/02-cai-base-ban-thu.md).
+
+```powershell
+base init --repo . --project "Lịch hẹn" --github https://github.com/OWNER/REPO
+base init --repo . --project "Lịch hẹn" --github https://github.com/OWNER/REPO --apply
+```
+
+Với repo GitHub trống, Base tạo một commit README trên `main` để làm điểm xuất phát. Với repo đã có lịch sử, Base dùng nhánh mặc định hiện có. Base cài tài nguyên và Git hook trên `task/init-base`, push nhánh rồi in URL của PR để review.
+
+### Bắt đầu trong Codex
+
+Mở dự án đích trong Codex. Đọc `AGENTS.md`, mở mục lục `docs/00-INDEX.md` và gọi skill `nozs002-requirements-interview` để làm rõ yêu cầu ban đầu.
 
 ### Chạy từ mã nguồn
 
-Chuẩn bị Python 3.10 trở lên trên `PATH` và một thư mục đích mới đã tồn tại. Chạy PowerShell từ thư mục chứa `base.cmd`:
-
-```powershell
-.\base.cmd init --repo "D:\Workspace\Projects\Lich Hen Moi" --project "Lịch hẹn"
-.\base.cmd init --repo "D:\Workspace\Projects\Lich Hen Moi" --project "Lịch hẹn" --apply
-```
-
-Lệnh đầu xem trước cấu hình và những tệp sẽ tạo. Lệnh thứ hai áp dụng phương án. Có thể chạy `python .\base.py init` với cùng tham số. Xem [hướng dẫn cài bản thử](docs/00-getting-started/02-cai-base-ban-thu.md) để biết cách điền thêm cấu hình và xử lý xung đột.
-
-Sau khi cài, mở repo đích trong ứng dụng Codex và thử skill `nozs002-requirements-interview`. Điểm vào là `AGENTS.md`. Tài liệu của repo đích được tìm từ mục lục đã cài.
+Nếu đã có mã nguồn Base, chạy `uv tool install .` từ thư mục chứa `pyproject.toml`. Với Python 3.10 trở lên trên PATH, cũng có thể dùng `.\base.cmd init --repo <đường-dẫn-dự-án-đích>` với các tùy chọn ở trên.
 
 ## Thành phần
 
@@ -36,5 +53,3 @@ Sau khi cài, mở repo đích trong ứng dụng Codex và thử skill `nozs002
 | [templates](templates/du-an-dich/) | Mẫu tài liệu dành cho repo đích. |
 | [hooks](hooks/) | Tài nguyên hook Codex, kiểm tra Git cục bộ và kiểm tra pull request trên GitHub. |
 | [rules](rules/git-github.md) | Quy tắc làm việc với Git và GitHub. |
-
-Bản thử `init` cài skill phỏng vấn yêu cầu cùng tài liệu khởi đầu. Với `--github`, Base cài thêm Git hook, push nhánh công việc và mở PR theo [hướng dẫn kết nối GitHub](docs/00-getting-started/02-cai-base-ban-thu.md). Hook Codex và workflow GitHub Actions vẫn là tài nguyên để tích hợp ở lượt sau.
