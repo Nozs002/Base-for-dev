@@ -387,8 +387,12 @@ def main(argv=None):
         return 130
 
 
-if __name__ == "__main__":
+def cli():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
-    sys.exit(main())
+    return main()
+
+
+if __name__ == "__main__":
+    sys.exit(cli())
