@@ -37,4 +37,4 @@ Sau khi cài, mở repo đích trong ứng dụng Codex và thử skill `nozs002
 | [hooks](hooks/) | Tài nguyên hook Codex, kiểm tra Git cục bộ và kiểm tra pull request trên GitHub. |
 | [rules](rules/git-github.md) | Quy tắc làm việc với Git và GitHub. |
 
-Bản thử `init` hiện cài skill phỏng vấn yêu cầu cùng tài liệu khởi đầu. Các skill còn lại, bộ hook, hợp nhất repo có hướng dẫn sẵn và các lệnh CLI khác sẽ được tích hợp ở các lượt tiếp theo.
+Bản thử `init` cài skill phỏng vấn yêu cầu cùng tài liệu khởi đầu. Với `--github`, Base cài thêm Git hook, push nhánh công việc và mở PR theo [hướng dẫn kết nối GitHub](docs/00-getting-started/02-cai-base-ban-thu.md). Hook Codex và workflow GitHub Actions vẫn là tài nguyên để tích hợp ở lượt sau.

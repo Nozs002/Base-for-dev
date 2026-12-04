@@ -4,7 +4,7 @@
 
 ## Nhánh và phạm vi sửa
 
-Với remote GitHub rỗng, tạo README đầu tiên trên GitHub để có `main`. Từ `origin/main`, tạo `task/init-base` để cài Base, commit và push nhánh công việc rồi mở PR đầu tiên. Chi tiết tại [hướng dẫn chuẩn bị nhánh](../docs/00-getting-started/02-cai-base-ban-thu.md).
+Với remote GitHub rỗng, khởi tạo `main` bằng một commit README sau khi duyệt kế hoạch. Nếu repo đã có lịch sử, dùng nhánh mặc định hiện có. Từ commit xuất phát đó, tạo `task/init-base`, cài Base cùng Git hook rồi push nhánh công việc và mở PR. Xem [hướng dẫn kết nối GitHub](../docs/00-getting-started/02-cai-base-ban-thu.md).
 
 - Dùng `main` cho phiên bản ổn định. Trước khi chỉnh tệp, kiểm tra nhánh và thay đổi đang có. Nếu đang ở `main`, chuyển sang nhánh làm việc trước khi sửa. Cấm sửa tệp, commit, push trực tiếp, force push hoặc xóa `main` trong quy trình làm việc thường ngày.
 - Với dự án mới, dùng luồng `nhánh công việc → PR → main`. Khi repo đích đã chọn `dev` làm nhánh tích hợp, tạo nhánh từ `dev`, đưa thay đổi vào `dev` qua PR, rồi mở PR phát hành từ `dev` vào `main`. Áp dụng cùng quy tắc bảo vệ cho `dev` khi dùng mô hình này.

@@ -13,6 +13,11 @@ import subprocess
 import sys
 from urllib.parse import quote, unquote
 
+if __package__:
+    from . import github_init
+else:
+    import github_init
+
 
 SOURCE = Path(__file__).resolve().parent
 VERSION = "0.1.0-prototype"
@@ -101,7 +106,7 @@ def read_saved(root, source):
     return values, omitted
 
 
-def resolve_config(root, args, template, git_root):
+def resolve_config(root, args, template, git_root, github_info=None):
     keys = {key for _, key in TOKEN.findall(template)}
     explicit = {}
     for item in args.set:
@@ -121,6 +126,8 @@ def resolve_config(root, args, template, git_root):
         # Remote URLs can contain credentials; only reuse URLs without HTTP userinfo.
         if remote and not re.search(r"[?#]|^[a-z][a-z0-9+.-]*://[^/]*@", remote, flags=re.I):
             inferred["REPO_URL"] = remote
+    if github_info:
+        inferred["REPO_URL"], inferred["DEFAULT_BRANCH"] = github_info
     values, origins, omitted = {}, {}, set()
     for key in sorted(keys):
         if key in explicit:
@@ -131,7 +138,7 @@ def resolve_config(root, args, template, git_root):
             values[key], origins[key] = saved[key], "đã lưu"
             if key in saved_omitted:
                 omitted.add(key)
-        elif key in inferred:
+        elif key in inferred and not (args.github and key in saved):
             values[key], origins[key] = inferred[key], "repo"
         elif key in DEFAULTS:
             values[key], origins[key] = DEFAULTS[key], "mặc định"
@@ -342,6 +349,8 @@ def main(argv=None):
     init = commands.add_parser("init", help="xem trước hoặc cài Base vào repo đích mới")
     init.add_argument("--repo", type=Path)
     init.add_argument("--project")
+    init.add_argument("--github", metavar="URL", help="repo GitHub của dự án đích")
+    init.add_argument("--protect-branch", action="store_true", help="bật ruleset yêu cầu PR trên GitHub")
     init.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     init.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
@@ -358,11 +367,38 @@ def main(argv=None):
         if target_path(root, TRANSACTION).exists():
             raise BaseError(f"Có lần cài Base đang chạy hoặc dang dở tại {TRANSACTION.as_posix()}.")
         template = BASE_TEMPLATE.read_text(encoding="utf-8")
-        values, origins, vault, omitted = resolve_config(root, args, template, git_root)
-        plan = build_plan(root, desired_assets(vault, values, template, omitted))
+        if args.github is None and sys.stdin.isatty():
+            args.github = input("URL GitHub của dự án đích (Enter để cài cục bộ): ").strip()
+        if args.protect_branch and not args.github:
+            raise BaseError("--protect-branch cần URL GitHub.")
+        remote_state = None
+        github_info = None
+        if args.github:
+            slug = github_init.repository(args.github)
+            remote_state = github_init.state(root, f"https://github.com/{slug}.git")
+            github_info = (f"https://github.com/{slug}", remote_state[0])
+        values, origins, vault, omitted = resolve_config(root, args, template, git_root, github_info)
+        files = desired_assets(vault, values, template, omitted)
+        if args.github:
+            for name in (*("git/" + hook for hook in github_init.HOOKS), "check-docs.py", "requirements-docs.txt"):
+                files[Path(".agent-system/hooks") / name] = (SOURCE / "hooks" / name).read_bytes()
+        plan = build_plan(root, files)
         show_plan(root, plan, values, origins)
         if any(entry.action == "conflict" for entry in plan):
             raise BaseError("Có tệp đích khác nội dung dự kiến. Bản thử chỉ cài mới và giữ nguyên tệp có sẵn.")
+        if args.github:
+            def confirm():
+                return not sys.stdin.isatty() or input("Áp dụng kế hoạch GitHub này? [y/N] ").strip().lower() == "y"
+
+            def install_files():
+                checked = build_plan(root, files)
+                if any(entry.action == "conflict" for entry in checked):
+                    raise BaseError("Tệp đích đã đổi. Kiểm tra trước khi cài.")
+                apply_plan(root, checked)
+
+            github_init.bootstrap(root, args.github, remote_state, files, vault, SOURCE, args.apply,
+                                  confirm, install_files, args.protect_branch)
+            return 0
         if not args.apply:
             print("\nChỉ xem trước. Thêm --apply để cài.")
             return 0
@@ -379,7 +415,7 @@ def main(argv=None):
         count = apply_plan(root, plan)
         print(f"\nĐã tạo {count} tệp." if count else "\nCấu hình đã được cài. Không có thay đổi.")
         return 0
-    except (BaseError, OSError, UnicodeError) as error:
+    except (BaseError, github_init.BootstrapError, OSError, UnicodeError) as error:
         print(f"Base: {error}", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):
