@@ -1,0 +1,4 @@
+{
+  "write_paths": ["src/booking/", "tests/test_booking.py", "docs/05-process/booking/verification.md"],
+  "verification_file": "docs/05-process/booking/verification.md"
+}

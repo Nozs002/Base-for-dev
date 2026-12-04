@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+if head_ref=$(git symbolic-ref --quiet HEAD); then
+    if [ "$head_ref" = refs/heads/main ]; then
+        printf '%s\n' 'Base: commits on main are blocked. Switch to a working branch before committing.' >&2
+        exit 1
+    fi
+    branch=${head_ref#refs/heads/}
+    if ! printf '%s\n' "$branch" | LC_ALL=C grep -Eq '^(task|feature|bug|docs)/[a-z0-9]+(-[a-z0-9]+)*$'; then
+        printf 'Base: invalid branch name: %s\nUse task/<slug>, feature/<slug>, bug/<slug>, or docs/<slug> (lowercase kebab-case).\n' "$branch" >&2
+        exit 1
+    fi
+else
+    status=$?
+    if [ "$status" -ne 1 ]; then
+        exit "$status"
+    fi
+    printf '%s\n' 'Base: switch from detached HEAD to a named working branch before committing.' >&2
+    exit 1
+fi
+
+if ! git diff --cached --check --; then
+    printf '%s\n' 'Base: staged changes need attention. Fix the reported lines and stage them again.' >&2
+    exit 1
+fi

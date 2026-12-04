@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+if ! awk '
+    NR == 1 {
+        sub(/\r$/, "")
+        valid = $0 ~ /^(add|fix|refactor|docs|test|chore): [^[:space:]](.*[^[:space:]])?$/
+        exit
+    }
+    END { exit !valid }
+' < "$1"; then
+    printf '%s\n' 'Base: invalid commit subject. Use <type>: <short description>.' \
+        'Allowed types: add, fix, refactor, docs, test, chore.' \
+        'Example: fix: keep the old appointment if the new slot is full' >&2
+    exit 1
+fi
