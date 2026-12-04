@@ -366,7 +366,13 @@ def main(argv=None):
         if not args.apply:
             print("\nChỉ xem trước. Thêm --apply để cài.")
             return 0
-        if any(entry.action == "create" for entry in plan) and sys.stdin.isatty():
+        needs_write = any(entry.action == "create" for entry in plan)
+        if needs_write and git_root and git_output(root, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/main":
+            raise BaseError(
+                "Đang ở main. Với GitHub, chuẩn bị main có commit đầu tiên trên remote, "
+                "rồi tạo nhánh task/init-base từ main đó trước khi chạy lại --apply."
+            )
+        if needs_write and sys.stdin.isatty():
             if input("\nÁp dụng phương án này? [y/N] ").strip().casefold() != "y":
                 print("Đã hủy áp dụng.")
                 return 0

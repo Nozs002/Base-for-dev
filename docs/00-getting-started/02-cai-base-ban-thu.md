@@ -12,6 +12,14 @@ updated: '2026-12-04'
 
 Chuẩn bị Python trên Windows và một thư mục repo đích mới đã tồn tại. Ví dụ dưới đây chạy trong PowerShell, từ thư mục chứa `base.cmd`. Bản thử dùng thư viện chuẩn của Python.
 
+## Chuẩn bị nhánh cho dự án đích dùng GitHub
+
+1. Khi tạo repo GitHub, chọn tạo README ban đầu trên nhánh mặc định `main`. Nếu remote đã tạo nhưng còn trống, thêm README đầu tiên bằng giao diện GitHub. Nếu đã có `main` trên remote, dùng nhánh đó.
+2. Clone repo đích rồi chạy `git switch -c task/init-base origin/main` trong bản clone. Nếu đã clone repo rỗng từ trước và thư mục làm việc sạch, chạy `git fetch origin` trước lệnh chuyển nhánh. Nếu đã có tệp hoặc commit cục bộ riêng, giữ bản đang làm và dùng một bản clone mới để đưa phần việc cần giữ vào nhánh khởi tạo.
+3. Chạy xem trước và áp dụng vào đường dẫn bản clone theo mục dưới. Sau khi kiểm tra các tệp Base tạo, stage chúng, commit với thông điệp `add: initialize Base`, rồi chạy `git push -u origin task/init-base`. Mở PR từ `task/init-base` vào `main`.
+
+CLI cho phép xem trước trên `main`; khi cần tạo tệp, `--apply` yêu cầu chuyển nhánh. Với thư mục chỉ làm việc cục bộ chưa dùng Git, có thể chạy bước xem trước và áp dụng ngay.
+
 ## Xem trước và áp dụng
 
 ```powershell
