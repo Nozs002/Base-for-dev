@@ -20,7 +20,7 @@ else:
 
 
 SOURCE = Path(__file__).resolve().parent
-VERSION = "0.1.0-prototype"
+VERSION = "1.0.0"
 PROJECT = Path(".agent-system/project.json")
 MANIFEST = Path(".agent-system/install.json")
 TRANSACTION = Path(".agent-system/local/init-transaction")
