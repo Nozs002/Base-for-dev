@@ -1,6 +1,7 @@
 """Base CLI prototype for initializing a new target repository."""
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import difflib
 from hashlib import sha256
@@ -11,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import quote, unquote
 
 if __package__:
@@ -20,7 +22,7 @@ else:
 
 
 SOURCE = Path(__file__).resolve().parent
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PROJECT = Path(".agent-system/project.json")
 MANIFEST = Path(".agent-system/install.json")
 TRANSACTION = Path(".agent-system/local/init-transaction")
@@ -41,7 +43,7 @@ class BaseError(Exception):
 @dataclass(frozen=True)
 class Entry:
     path: Path
-    content: bytes
+    content: bytes | None
     before: bytes | None
     action: str
 
@@ -64,6 +66,13 @@ def git_output(folder, *args):
 
 
 def target_path(root, relative):
+    windows = PureWindowsPath(relative)
+    if windows.anchor or any(
+        part in {"..", ".git"} or part.casefold() == ".git" or ":" in part
+        or part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
+        for part in windows.parts
+    ):
+        raise BaseError(f"Đường dẫn không an toàn trong repo đích: {relative.as_posix()}")
     path = root / relative
     if path.resolve() != path or not path.is_relative_to(root) or path == root:
         raise BaseError(f"Đường dẫn không an toàn trong repo đích: {relative.as_posix()}")
@@ -270,81 +279,370 @@ def show_plan(root, plan, values, origins):
                 print(f"           {line}")
 
 
-def ensure_directory(root, relative, created):
-    path = root
-    for part in relative.parts:
-        path = target_path(root, path.relative_to(root) / part)
-        if not path.exists():
-            try:
-                path.mkdir()
-                created.append(path)
-            except FileExistsError:
-                pass
-        if not path.is_dir():
-            raise BaseError(f"Vị trí cha không phải thư mục: {path.relative_to(root).as_posix()}")
+@contextmanager
+def repo_write_lock(root):
+    key = sha(os.path.normcase(str(root)).encode("utf-8"))
+    path = Path(tempfile.gettempdir()) / f"nozs002-base-{key}.lock"
+    with path.open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise BaseError("Một lệnh Base khác đang ghi vào dự án đích.") from error
+        yield
 
 
-def apply_plan(root, plan):
-    changes = [entry for entry in plan if entry.action == "create"]
-    if not changes:
-        return 0
-    created_dirs, written = [], []
+def write_entry(root, entry):
+    if current_bytes(root, entry.path) != entry.before:
+        raise BaseError(f"Tệp đổi sau khi xem trước: {entry.path.as_posix()}")
+    path = target_path(root, entry.path)
+    if entry.content is None:
+        path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     transaction = target_path(root, TRANSACTION)
-    ensure_directory(root, TRANSACTION.parent, created_dirs)
-    try:
-        transaction.mkdir()
-    except FileExistsError as error:
-        raise BaseError(f"Có lần cài Base đang chạy hoặc dang dở tại {TRANSACTION.as_posix()}.") from error
-    try:
-        for entry in plan:
+    with tempfile.NamedTemporaryFile(dir=transaction, prefix="staged-", delete=False) as stream:
+        staged = Path(stream.name)
+        try:
+            stream.write(entry.content)
+            stream.close()
             if current_bytes(root, entry.path) != entry.before:
                 raise BaseError(f"Tệp đổi sau khi xem trước: {entry.path.as_posix()}")
-        journal = {entry.path.as_posix(): sha(entry.content) for entry in changes}
-        (transaction / "plan.json").write_bytes(json_bytes(journal))
-        for number, entry in enumerate(changes):
-            staged = transaction / str(number)
-            staged.write_bytes(entry.content)
-            ensure_directory(root, entry.path.parent, created_dirs)
-            path = target_path(root, entry.path)
-            # Windows rename fails if the destination appeared meanwhile. On POSIX use a hard link
-            # for the same no-replace guarantee.
-            if os.name == "nt":
+            if entry.before is not None:
+                staged.chmod(path.stat().st_mode)
+                staged.replace(path)
+            elif os.name == "nt":
                 staged.rename(path)
             else:
                 os.link(staged, path)
-            written.append((entry, path))
-    except BaseException:
-        # Keep the journal if an intervening edit prevents a complete rollback.
-        blocked = []
-        for entry, path in reversed(written):
-            try:
-                if path.is_file() and path.read_bytes() == entry.content:
-                    path.unlink()
-                elif path.exists():
-                    blocked.append(path)
-            except OSError:
-                blocked.append(path)
-        if blocked:
-            raise BaseError(f"Có tệp đã đổi trong lúc cài. Xem hồ sơ tại {TRANSACTION.as_posix()}.") from None
-        clean_transaction(transaction, created_dirs)
-        raise
-    clean_transaction(transaction, created_dirs)
-    return len(written)
+        finally:
+            staged.unlink(missing_ok=True)
 
 
-def clean_transaction(transaction, created_dirs):
-    for path in transaction.iterdir():
-        path.unlink()
+def clear_journal(transaction):
+    for child in transaction.iterdir():
+        if (child.name not in {"plan.json", "plan.tmp", ".gitignore"}
+                and not child.name.isdecimal() and not child.name.startswith("staged-")):
+            raise BaseError(f"Tệp lạ trong hồ sơ khôi phục: {child.name}")
+        if child.is_symlink() or not child.is_file():
+            raise BaseError(f"Tệp khôi phục không hợp lệ: {child.name}")
+    for child in transaction.iterdir():
+        if child.name not in {"plan.json", ".gitignore"}:
+            child.unlink()
+    (transaction / "plan.json").unlink(missing_ok=True)
+    (transaction / ".gitignore").unlink(missing_ok=True)
     transaction.rmdir()
-    for path in reversed(created_dirs):
+    try:
+        transaction.parent.rmdir()
+    except OSError:
+        pass
+
+
+def apply_plan(root, plan):
+    changes = [entry for entry in plan if entry.action in {"create", "update", "remove"}]
+    if not changes:
+        return 0
+    with repo_write_lock(root):
+        transaction = target_path(root, TRANSACTION)
+        if transaction.exists():
+            raise BaseError("Có thao tác dang dở. Chạy base recover để kiểm tra.")
+        for entry in plan:
+            if current_bytes(root, entry.path) != entry.before:
+                raise BaseError(f"Tệp đổi sau khi xem trước: {entry.path.as_posix()}")
+        transaction.mkdir(parents=True)
+        (transaction / ".gitignore").write_bytes(b"*\n")
+        records = [{"path": entry.path.as_posix(),
+                    "before": None if entry.before is None else entry.before.hex(),
+                    "after": None if entry.content is None else entry.content.hex()}
+                   for entry in changes]
+        pending = transaction / "plan.tmp"
+        pending.write_bytes(json_bytes({"schema_version": 2, "entries": records}))
+        pending.replace(transaction / "plan.json")
+        written = []
         try:
-            path.rmdir()
-        except OSError:
-            pass  # A retained output file or a concurrent change still uses the directory.
+            for entry in changes:
+                write_entry(root, entry)
+                written.append(entry)
+        except BaseException:
+            for entry in reversed(written):
+                write_entry(root, Entry(entry.path, entry.before, entry.content, "rollback"))
+            clear_journal(transaction)
+            raise
+        clear_journal(transaction)
+    return len(changes)
+
+
+def recover_plan(root, transaction):
+    config = transaction / "plan.json"
+    if config.is_symlink():
+        raise BaseError("Hồ sơ khôi phục không hợp lệ.")
+    if not config.exists():
+        if any(p.name not in {"plan.tmp", ".gitignore"} for p in transaction.iterdir()):
+            raise BaseError("Thiếu plan.json. Kiểm tra hồ sơ khôi phục thủ công.")
+        return [], [], False
+    try:
+        journal = json.loads(config.read_bytes())
+        if not isinstance(journal, dict):
+            raise ValueError
+        if journal.get("schema_version") == 2:
+            records = [(Path(item["path"]),
+                        None if item["before"] is None else bytes.fromhex(item["before"]),
+                        None if item["after"] is None else sha(bytes.fromhex(item["after"])))
+                       for item in journal["entries"]]
+        elif all(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                 for digest in journal.values()):
+            # v1 init only created files. The last entry was not necessarily the manifest.
+            records = [(Path(path), None, digest) for path, digest in journal.items()]
+            if not any(path == MANIFEST for path, _, _ in records):
+                raise ValueError
+        else:
+            raise ValueError
+        if len({path for path, _, _ in records}) != len(records):
+            raise ValueError
+    except (ValueError, TypeError, KeyError) as error:
+        raise BaseError("Hồ sơ khôi phục không hợp lệ.") from error
+
+    restore, conflicts = [], []
+    complete = bool(records)
+    for path, before, after_digest in records:
+        if TRANSACTION.parent in (path, *path.parents):
+            raise BaseError("Hồ sơ khôi phục trỏ vào thư mục vận hành của Base.")
+        current = current_bytes(root, path)
+        matches_after = (None if current is None else sha(current)) == after_digest
+        complete = complete and matches_after
+        if current == before:
+            continue
+        if matches_after:
+            restore.append(Entry(path, before, current, "remove" if before is None else "update"))
+        else:
+            conflicts.append(path)
+    return list(reversed(restore)), conflicts, complete
+
+
+def installed_manifest(root):
+    raw = current_bytes(root, MANIFEST)
+    if raw is None:
+        return None, None
+    try:
+        manifest = json.loads(raw)
+        if manifest["schema_version"] != 1 or not isinstance(manifest["version"], str):
+            raise ValueError
+        if not isinstance(manifest["managed"], dict):
+            raise ValueError
+        for name, record in manifest["managed"].items():
+            path = Path(name)
+            kind = "block" if path == Path("AGENTS.md") else "file"
+            allowed = (path == Path("AGENTS.md")
+                       or path.is_relative_to(".agents/skills")
+                       or path.is_relative_to(".agent-system/workflows")
+                       or path.is_relative_to(".agent-system/templates/defaults"))
+            if (not allowed or record["kind"] != kind
+                    or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])):
+                raise ValueError
+            target_path(root, path)
+            if kind == "block":
+                block = record["block"].encode("utf-8")
+                if (not block.startswith(BEGIN.encode()) or block.count(BEGIN.encode()) != 1
+                        or block.count(END.encode()) != 1 or sha(block) != record["sha256"]
+                        or not isinstance(record["created_file"], bool)
+                        or not re.fullmatch(r"[\r\n]*", record["separator"])):
+                    raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise BaseError("Hồ sơ cài đặt install.json không hợp lệ.") from error
+    return manifest, raw
+
+
+def agents_change(before, record, replacement):
+    block = record["block"].encode("utf-8")
+    separator = record["separator"].encode("utf-8")
+    if before.count(BEGIN.encode()) != 1 or before.count(END.encode()) != 1:
+        return False, before
+    if block not in before and b"\r\n" in before:
+        block = block.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        separator = separator.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if block not in before:
+        return False, before
+    prefix, suffix = before.split(block, 1)
+    if replacement is not None:
+        if b"\r\n" in block:
+            replacement = replacement.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        return True, prefix + replacement + suffix
+    if separator and prefix.endswith(separator):
+        prefix = prefix[:-len(separator)]
+    remaining = prefix + suffix
+    return True, None if record["created_file"] and not remaining else remaining
+
+
+def matches_file(path, before, record):
+    if sha(before) == record["sha256"]:
+        return True
+    if path.suffix != ".md":
+        return False
+    # Git can convert line endings when checking out a managed Markdown file.
+    lf = before.replace(b"\r\n", b"\n")
+    return record["sha256"] in (sha(lf), sha(lf.replace(b"\n", b"\r\n")))
+
+
+def management_plan(root, manifest, raw, desired, files, uninstall):
+    previous = manifest["managed"]
+    remaining = {}
+    entries = []
+    for name in sorted(previous.keys() | desired.keys()):
+        path = Path(name)
+        before = current_bytes(root, path)
+        old = previous.get(name)
+        new = desired.get(name)
+        replacement = files[path] if new else None
+        if old is None:
+            valid = before is None
+            after = replacement
+        elif before is None:
+            valid, after = True, replacement
+        elif old["kind"] == "block":
+            valid, after = agents_change(before, old, replacement)
+        else:
+            valid = matches_file(path, before, old)
+            after = replacement
+            if valid and replacement is not None and path.suffix == ".md":
+                if before.replace(b"\r\n", b"\n") == replacement.replace(b"\r\n", b"\n"):
+                    after = before
+        if not valid:
+            entries.append(Entry(path, replacement, before, "conflict"))
+            if old:
+                remaining[name] = old
+            continue
+        action = ("keep" if before == after else "remove" if after is None
+                  else "create" if before is None else "update")
+        entries.append(Entry(path, after, before, action))
+        if new:
+            if old and new["kind"] == "block":
+                new = {**new, "created_file": old["created_file"], "separator": old["separator"]}
+            if new["kind"] == "file":
+                new = {**new, "sha256": sha(after)}
+            remaining[name] = new
+    if uninstall:
+        metadata = json_bytes({**manifest, "managed": remaining}) if remaining else None
+    else:
+        metadata = json_bytes({**manifest, "version": VERSION, "managed": remaining})
+    if metadata != raw:
+        entries.append(Entry(MANIFEST, metadata, raw, "remove" if metadata is None else "update"))
+    return entries
+
+
+def show_changes(plan):
+    labels = {"create": "TẠO", "update": "SỬA", "remove": "GỠ", "keep": "GIỮ", "conflict": "XUNG ĐỘT"}
+    for entry in plan:
+        print(f"  {labels[entry.action]:<9} {entry.path.as_posix()}")
+        if entry.action == "keep":
+            continue
+        before = (entry.before or b"").decode("utf-8", errors="replace").splitlines()
+        after = (entry.content or b"").decode("utf-8", errors="replace").splitlines()
+        for line in difflib.unified_diff(before, after, fromfile="hiện tại", tofile="dự kiến", lineterm=""):
+            print(f"    {line}")
+
+
+def confirm_apply(args):
+    if not args.apply:
+        print("Chỉ xem trước. Thêm --apply để thực hiện.")
+        return False
+    if sys.stdin.isatty() and input("Áp dụng phương án này? [y/N] ").strip().casefold() != "y":
+        print("Đã hủy áp dụng.")
+        return False
+    return True
+
+
+def check_write_branch(root, git_root):
+    if not git_root:
+        return
+    branch = git_output(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+    protected = git_output(root, "config", "--get-all", "base.protectedBranch")
+    if branch == "main" or (branch and protected and branch in protected.splitlines()):
+        raise BaseError(f"Đang ở nhánh bảo vệ {branch}. Chuyển sang nhánh làm việc trước khi áp dụng.")
+
+
+def manage(root, args, git_root):
+    transaction = target_path(root, TRANSACTION)
+    print(f"Repo đích: {root}")
+    if args.command == "recover":
+        if not transaction.exists():
+            print("Không có thao tác dang dở.")
+            return 0
+        restore, conflicts, complete = recover_plan(root, transaction)
+        if complete:
+            print("Thao tác trước đã ghi đủ tệp. Hồ sơ có thể được dọn.")
+        else:
+            show_changes(restore)
+        for path in conflicts:
+            print(f"  XUNG ĐỘT {path.as_posix()} — cần đối chiếu thủ công")
+        if not confirm_apply(args):
+            return int(bool(conflicts))
+        check_write_branch(root, git_root)
+        with repo_write_lock(root):
+            if not transaction.is_dir() or recover_plan(root, transaction) != (restore, conflicts, complete):
+                raise BaseError("Hồ sơ hoặc tệp đã đổi. Chạy lại base recover.")
+            if not complete:
+                for entry in restore:
+                    write_entry(root, entry)
+            if not conflicts:
+                clear_journal(transaction)
+                print("Đã xử lý hồ sơ khôi phục.")
+        return int(bool(conflicts))
+
+    manifest, raw = installed_manifest(root)
+    if args.command == "status":
+        print(f"CLI Base: {VERSION}")
+        print(f"Phiên bản tài nguyên: {manifest['version'] if manifest else 'chưa cài'}")
+        if transaction.exists():
+            print("Có thao tác dang dở. Chạy base recover để xem chi tiết.")
+        if manifest:
+            for name, record in sorted(manifest["managed"].items()):
+                before = current_bytes(root, Path(name))
+                if before is None:
+                    label = "THIẾU"
+                elif record["kind"] == "block":
+                    label = "KHỚP" if agents_change(before, record, None)[0] else "ĐÃ SỬA"
+                else:
+                    label = "KHỚP" if matches_file(Path(name), before, record) else "ĐÃ SỬA"
+                print(f"  {label:<9} {name}")
+        return 0
+
+    if transaction.exists():
+        raise BaseError("Có thao tác dang dở. Chạy base recover trước.")
+    if manifest is None:
+        raise BaseError("Chưa có hồ sơ cài đặt Base trong dự án đích.")
+    uninstall = args.command == "uninstall"
+    if uninstall:
+        desired, files = {}, {}
+        print("Giữ cấu hình dự án đích, tài liệu đã tạo và mẫu tùy chỉnh.")
+    else:
+        template = BASE_TEMPLATE.read_text(encoding="utf-8")
+        keys = {key for _, key in TOKEN.findall(template)}
+        values, omitted = read_saved(root, keys)
+        if not values.get("PROJECT") or not values.get("DOCS_VAULT"):
+            raise BaseError("Thiếu cấu hình đã lưu để dựng lại tài nguyên Base.")
+        files = desired_assets(vault_path(values["DOCS_VAULT"]), dict.fromkeys(keys) | values, template, omitted)
+        desired = json.loads(files[MANIFEST])["managed"]
+        print(f"Cập nhật tài nguyên Base {manifest['version']} → {VERSION}")
+    plan = management_plan(root, manifest, raw, desired, files, uninstall)
+    show_changes(plan)
+    conflicts = any(entry.action == "conflict" for entry in plan)
+    if conflicts and not uninstall:
+        raise BaseError("Tài nguyên có xung đột. Xử lý trước khi áp dụng cập nhật.")
+    if confirm_apply(args):
+        check_write_branch(root, git_root)
+        print(f"Đã thay đổi {apply_plan(root, plan)} tệp.")
+    return int(conflicts)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="base", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}",
+                        help="hiển thị phiên bản Base")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="xem trước hoặc cài Base vào repo đích mới")
     init.add_argument("--repo", type=Path)
@@ -353,7 +651,22 @@ def main(argv=None):
     init.add_argument("--protect-branch", action="store_true", help="bật ruleset yêu cầu PR trên GitHub")
     init.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     init.add_argument("--apply", action="store_true")
+    for name, description in (
+        ("status", "xem phiên bản và hiện trạng tài nguyên đã cài"),
+        ("update", "xem trước hoặc cập nhật tài nguyên Base"),
+        ("recover", "xem trước hoặc khôi phục thao tác dang dở"),
+        ("uninstall", "xem trước hoặc gỡ tài nguyên Base"),
+    ):
+        command = commands.add_parser(name, help=description, description=description)
+        command.add_argument("--repo", type=Path, help="thư mục dự án đích")
+        if name != "status":
+            command.add_argument("--apply", action="store_true", help="thực hiện kế hoạch")
+    help_command = commands.add_parser("help", help="liệt kê các lệnh hoặc xem trợ giúp một lệnh")
+    help_command.add_argument("topic", nargs="?", choices=tuple(commands.choices))
     args = parser.parse_args(argv)
+    if args.command == "help":
+        (commands.choices[args.topic] if args.topic else parser).print_help()
+        return 0
     try:
         folder = (args.repo or Path.cwd()).resolve(strict=True)
         if not folder.is_dir():
@@ -364,6 +677,8 @@ def main(argv=None):
             raise BaseError("--repo cần trỏ tới gốc repo Git, thay vì một thư mục con.")
         if root == SOURCE or (SOURCE.name == "ma-nguon" and root == SOURCE.parent):
             raise BaseError("Chọn repo đích mới để thử cài Base.")
+        if args.command != "init":
+            return manage(root, args, git_root)
         if target_path(root, TRANSACTION).exists():
             raise BaseError(f"Có lần cài Base đang chạy hoặc dang dở tại {TRANSACTION.as_posix()}.")
         template = BASE_TEMPLATE.read_text(encoding="utf-8")
