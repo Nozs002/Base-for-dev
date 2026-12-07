@@ -43,4 +43,8 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/base-docs"
           "$RUNNER_TEMP/base-docs/bin/python" -m pip install -r .agent-system/hooks/requirements-docs.txt
+          if [[ -z "$BASE_DOCS_ROOT" ]]; then
+            BASE_DOCS_ROOT=$(python3 -c 'import json; print(json.load(open(".agent-system/project.json", encoding="utf-8"))["values"]["DOCS_VAULT"])')
+            export BASE_DOCS_ROOT
+          fi
           "$RUNNER_TEMP/base-docs/bin/python" .agent-system/hooks/check-docs.py --ref HEAD

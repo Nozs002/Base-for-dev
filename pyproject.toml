@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nozs002-base"
-version = "1.1.0"
+version = "1.1.1"
 description = "Initialize a software project with Base workflows and skills for Codex"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,10 +22,20 @@ include = [
     "/hooks/git/*",
     "/hooks/check-docs.py",
     "/hooks/requirements-docs.txt",
+    "/hooks/base-hooks.py",
+    "/hooks/hooks.json",
+    "/hooks/hook-scope.example.json",
+    "/hooks/github/base-pr-check.yml",
+    "/rules/git-github.md",
     "/docs/00-getting-started/01-project-info.md",
     "/docs/01-requirements/00-README.md",
     "/docs/02-modules/00-MODULE-MAP.md",
-    "/skills/requirements-interview/**/*.md",
+    "/docs/04-decisions/00-README.md",
+    "/docs/05-process/00-README.md",
+    "/docs/06-operations/00-README.md",
+    "/docs/07-meetings/00-README.md",
+    "/skills/**/*.md",
+    "/templates/du-an-dich/*.md",
 ]
 
 [tool.hatch.build.targets.wheel.sources]
