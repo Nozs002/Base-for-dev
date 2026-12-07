@@ -22,11 +22,22 @@ else:
 
 
 SOURCE = Path(__file__).resolve().parent
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PROJECT = Path(".agent-system/project.json")
 MANIFEST = Path(".agent-system/install.json")
 TRANSACTION = Path(".agent-system/local/init-transaction")
 SKILL = "nozs002-requirements-interview"
+SKILLS = ("requirements-interview", "design-module", "write-docs", "adapt-skill")
+DOC_GROUPS = (
+    ("04-decisions", "Quyết định", "Quyết định thiết kế và lý do."),
+    ("05-process", "Quy trình", "Kế hoạch, thay đổi và kiểm chứng."),
+    ("06-operations", "Vận hành", "Triển khai, giám sát và xử lý sự cố."),
+    ("07-meetings", "Biên bản", "Kết luận trao đổi và việc cần theo dõi."),
+)
+HOOK_ROOT = Path(".agent-system/hooks")
+CODEX_HOOK = Path(".codex/hooks.json")
+PR_WORKFLOW = Path(".github/workflows/base-pr-check.yml")
+GIT_HOOK_FILES = (*("git/" + name for name in github_init.HOOKS), "check-docs.py", "requirements-docs.txt")
 BEGIN, END = "<!-- nozs002-base:begin -->", "<!-- nozs002-base:end -->"
 DEFAULTS = {"DOCS_VAULT": "docs", "LANG_PRIMARY": "VI", "LANG_SECONDARY": "EN"}
 UNKNOWN = "Chưa xác định"
@@ -69,7 +80,9 @@ def target_path(root, relative):
     windows = PureWindowsPath(relative)
     if windows.anchor or any(
         part in {"..", ".git"} or part.casefold() == ".git" or ":" in part
-        or part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
+        or part.endswith((" ", ".")) or (
+            os.path.isreserved(part) if hasattr(os.path, "isreserved") else PureWindowsPath(part).is_reserved()
+        )
         for part in windows.parts
     ):
         raise BaseError(f"Đường dẫn không an toàn trong repo đích: {relative.as_posix()}")
@@ -195,11 +208,17 @@ def markdown_assets(vault, values, template, omitted):
         f"- Mở [mục lục dự án]({docs_url}/00-INDEX.md) để tìm thông tin và yêu cầu.\n"
         "- Chọn [quy trình](.agent-system/workflows/README.md) theo việc đang làm.\n"
         "- Triển khai trong phạm vi đã duyệt. Trao đổi lại khi cần đổi yêu cầu, thiết kế hoặc quyền thực hiện.\n"
-        f"- Gọi `{SKILL}` khi cần làm rõ yêu cầu ban đầu.\n{END}\n",
+        f"- Gọi `{SKILL}` khi cần làm rõ yêu cầu ban đầu.\n"
+        "- Dùng `nozs002-design-module` để thiết kế, `nozs002-write-docs` để viết tài liệu và "
+        f"`nozs002-adapt-skill` để điều chỉnh skill bên ngoài.\n{END}\n",
         Path(".agent-system/workflows/README.md"): "# Bắt đầu dự án mới\n\n"
         f"1. Mở [mục lục dự án](../../{docs_url}/00-INDEX.md) và xác định ý tưởng cần làm rõ.\n"
         f"2. Dùng [`{SKILL}`](../../.agents/skills/{SKILL}/SKILL.md) để phỏng vấn.\n"
-        "3. Ghi yêu cầu nháp và câu hỏi mở vào nhóm yêu cầu. Đưa phạm vi cho người dùng xem trước khi thiết kế.\n",
+        "3. Ghi yêu cầu nháp và câu hỏi mở vào nhóm yêu cầu. Đưa phạm vi cho người dùng xem trước khi thiết kế.\n"
+        "4. Dùng [skill thiết kế module](../../.agents/skills/nozs002-design-module/SKILL.md) để soạn bản nháp và review.\n"
+        "5. Sau khi duyệt, dùng [skill viết tài liệu](../../.agents/skills/nozs002-write-docs/SKILL.md) để ghi đặc tả.\n\n"
+        "Khi cần, đọc [quy tắc Git](../rules/git-github.md) hoặc "
+        "[skill điều chỉnh skill](../../.agents/skills/nozs002-adapt-skill/SKILL.md).\n",
         vault / "00-INDEX.md": f"# Tài liệu {md_text(values['PROJECT'])}\n\n"
         "| Nhóm | Nội dung |\n|---|---|\n"
         "| [Bắt đầu](00-getting-started/00-README.md) | Thông tin và cấu hình dự án. |\n"
@@ -215,25 +234,76 @@ def markdown_assets(vault, values, template, omitted):
         "# Kiến trúc hệ thống\n\nMô tả thành phần và ranh giới khi có thiết kế. [Mục lục](../00-INDEX.md)\n\n"
         "## Dữ liệu và hợp đồng\n\nGhi nguồn chuẩn của các hợp đồng khi đã xác định.\n",
     }
+    for folder, label, description in DOC_GROUPS:
+        page = f"{folder}/00-README.md"
+        assets[vault / "00-INDEX.md"] += f"| [{label}]({page}) | {description} |\n"
+        assets[vault / page] = (SOURCE / "docs" / page).read_text(encoding="utf-8").replace(
+            "00-README.md#hạ-tầng-và-rủi-ro", "00-README.md"
+        )
     return {path: text.encode("utf-8") for path, text in assets.items()}
 
 
-def desired_assets(vault, values, template, omitted):
-    files = markdown_assets(vault, values, template, omitted)
-    source = SOURCE / "skills/requirements-interview"
-    destination = Path(".agents/skills") / SKILL
-    for file in sorted(source.rglob("*")):
-        if file.is_file():
+def skill_assets():
+    files = {}
+    for name in SKILLS:
+        source = SOURCE / "skills" / name
+        destination = Path(".agents/skills") / f"nozs002-{name}"
+        if not (source / "SKILL.md").is_file():
+            raise BaseError(f"Gói Base thiếu skill {name}.")
+        for file in sorted(source.rglob("*.md")):
             relative = file.relative_to(source)
-            data = file.read_bytes()
+            data = file.read_text(encoding="utf-8")
             if relative == Path("SKILL.md"):
-                data, count = re.subn(rb"(?m)^name: requirements-interview\r?$", f"name: {SKILL}".encode(), data, count=1)
+                data, count = re.subn(rf"(?m)^name: {re.escape(name)}$", f"name: nozs002-{name}", data, count=1)
                 if count != 1:
-                    raise BaseError("Không tìm thấy tên nguồn của skill phỏng vấn yêu cầu.")
-            files[destination / relative] = data
+                    raise BaseError(f"Không tìm thấy tên nguồn của skill {name}.")
+                if name == "write-docs":
+                    header, target = data.split("## Tài liệu dự án đích\n", 1)
+                    data = header.split("## Tài liệu Base\n", 1)[0].split("Xác định phạm vi", 1)[0]
+                    data += "## Tài liệu dự án đích\n" + target
+            elif name == "write-docs" and relative.as_posix() == "references/document-standard.md":
+                header, target = data.split("## Tài liệu dự án đích\n", 1)
+                data = header.split("## Tài liệu Base\n", 1)[0] + "## Tài liệu dự án đích\n" + target
+            files[destination / relative] = data.encode("utf-8")
+    return files
+
+
+def managed_asset(path):
+    return (path in {Path("AGENTS.md"), CODEX_HOOK, PR_WORKFLOW, HOOK_ROOT / "base-hooks.py"}
+            or any(path.is_relative_to(folder) for folder in (
+                ".agents/skills", ".agent-system/workflows", ".agent-system/templates/defaults",
+                ".agent-system/rules",
+            )))
+
+
+def desired_assets(vault, values, template, omitted, github=False):
+    files = markdown_assets(vault, values, template, omitted)
+    files.update(skill_assets())
+    for source in sorted((SOURCE / "templates/du-an-dich").glob("*.md")):
+        files[Path(".agent-system/templates/defaults") / source.name] = source.read_bytes()
+    rules = (SOURCE / "rules/git-github.md").read_text(encoding="utf-8")
+    rules = rules.replace("../docs/00-getting-started/02-cai-base-ban-thu.md", "../workflows/README.md")
+    files[Path(".agent-system/rules/git-github.md")] = rules.encode("utf-8")
+    for name in (*GIT_HOOK_FILES, "base-hooks.py", "hook-scope.example.json", "github/base-pr-check.yml"):
+        files[HOOK_ROOT / name] = (SOURCE / "hooks" / name).read_bytes()
+    # Find the installed runner from the session directory without embedding a machine-specific path.
+    command = (
+        "python -B -c \"from pathlib import Path; import runpy; p = Path.cwd(); "
+        "runpy.run_path(str(next(d / '.agent-system/hooks/base-hooks.py' for d in (p, *p.parents) "
+        "if (d / '.agent-system/hooks/base-hooks.py').is_file())), run_name='__main__')\""
+    )
+    hooks = json.loads((SOURCE / "hooks/hooks.json").read_bytes())
+    hooks["description"] = "Base project hooks"
+    for groups in hooks["hooks"].values():
+        for group in groups:
+            for hook in group["hooks"]:
+                hook["command"] = command
+    files[CODEX_HOOK] = json_bytes(hooks)
+    if github:
+        files[PR_WORKFLOW] = files[HOOK_ROOT / "github/base-pr-check.yml"]
     files[PROJECT] = json_bytes({"schema_version": 1, "values": values, "omitted": sorted(omitted)})
     managed = {path.as_posix(): {"sha256": sha(content), "kind": "file"}
-               for path, content in files.items() if path.parts[0] in {".agents", ".agent-system"} and path != PROJECT}
+               for path, content in files.items() if managed_asset(path)}
     agents = files[Path("AGENTS.md")]
     managed["AGENTS.md"] = {"kind": "block", "sha256": sha(agents), "created_file": True,
                             "block": agents.decode("utf-8"), "separator": ""}
@@ -249,6 +319,8 @@ def validate_assets(files):
         if relative.suffix.lower() != ".md":
             continue
         for href in LINK.findall(content.decode("utf-8")):
+            if re.match(r"^[a-z][a-z0-9+.-]*:", href, re.I):
+                continue
             target = Path(os.path.normpath(relative.parent / unquote(href)))
             if target not in files:
                 raise BaseError(f"Liên kết chưa có trong gói thử: {relative.as_posix()} → {href}")
@@ -270,6 +342,10 @@ def show_plan(root, plan, values, origins):
         print(f"  {key} = {values[key] or '(chưa điền)'} [{origins[key]}]")
     labels = {"create": "TẠO", "keep": "GIỮ", "conflict": "XUNG ĐỘT"}
     print("\nTệp:")
+    skills = sorted(entry.path.parent.name for entry in plan
+                    if entry.path.parts[:2] == (".agents", "skills") and entry.path.name == "SKILL.md")
+    if skills:
+        print("  Skill Base: " + ", ".join(skills))
     for entry in plan:
         print(f"  {labels[entry.action]:<9} {entry.path.as_posix()}")
         if entry.path == Path("AGENTS.md") and entry.action == "create":
@@ -437,11 +513,7 @@ def installed_manifest(root):
         for name, record in manifest["managed"].items():
             path = Path(name)
             kind = "block" if path == Path("AGENTS.md") else "file"
-            allowed = (path == Path("AGENTS.md")
-                       or path.is_relative_to(".agents/skills")
-                       or path.is_relative_to(".agent-system/workflows")
-                       or path.is_relative_to(".agent-system/templates/defaults"))
-            if (not allowed or record["kind"] != kind
+            if (not managed_asset(path) or record["kind"] != kind
                     or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])):
                 raise ValueError
             target_path(root, path)
@@ -481,7 +553,7 @@ def agents_change(before, record, replacement):
 def matches_file(path, before, record):
     if sha(before) == record["sha256"]:
         return True
-    if path.suffix != ".md":
+    if path.suffix not in {".md", ".json", ".py", ".yml"}:
         return False
     # Git can convert line endings when checking out a managed Markdown file.
     lf = before.replace(b"\r\n", b"\n")
@@ -531,6 +603,36 @@ def management_plan(root, manifest, raw, desired, files, uninstall):
         metadata = json_bytes({**manifest, "version": VERSION, "managed": remaining})
     if metadata != raw:
         entries.append(Entry(MANIFEST, metadata, raw, "remove" if metadata is None else "update"))
+    return entries
+
+
+def supplemental_plan(root, vault, files):
+    """Add starter material while leaving project-owned pages and installed Git hooks in place."""
+    entries = []
+    for path, content in files.items():
+        if path.is_relative_to(HOOK_ROOT) and not managed_asset(path):
+            if current_bytes(root, path) is None:
+                entries.append(Entry(path, content, None, "create"))
+    index = vault / "00-INDEX.md"
+    before = current_bytes(root, index)
+    links = []
+    for folder, label, _ in DOC_GROUPS:
+        relative = f"{folder}/00-README.md"
+        path = vault / relative
+        if current_bytes(root, path) is None:
+            entries.append(Entry(path, files[path], None, "create"))
+        if before is not None and not any(
+            href.partition("#")[0].removeprefix("./") == relative
+            for href in LINK.findall(before.decode("utf-8"))
+        ):
+            links.append(f"- [{label}]({relative})")
+    if before is None:
+        entries.append(Entry(index, files[index], None, "create"))
+    elif links:
+        newline = "\r\n" if b"\r\n" in before else "\n"
+        addition = newline.join(("", "", "## Nhóm tài liệu bổ sung", "", *links, "")).encode("utf-8")
+        prefix = before[:-len(newline)] if before.endswith(newline.encode()) else before
+        entries.append(Entry(index, prefix + addition, before, "update"))
     return entries
 
 
@@ -625,10 +727,21 @@ def manage(root, args, git_root):
         values, omitted = read_saved(root, keys)
         if not values.get("PROJECT") or not values.get("DOCS_VAULT"):
             raise BaseError("Thiếu cấu hình đã lưu để dựng lại tài nguyên Base.")
-        files = desired_assets(vault_path(values["DOCS_VAULT"]), dict.fromkeys(keys) | values, template, omitted)
+        vault = vault_path(values["DOCS_VAULT"])
+        installed_on_github = (
+            PR_WORKFLOW.as_posix() in manifest["managed"]
+            or bool(git_root and git_output(root, "config", "--get", "base.initRemote"))
+            or (CODEX_HOOK.as_posix() not in manifest["managed"]
+                and current_bytes(root, HOOK_ROOT / "git/pre-push") is not None)
+        )
+        files = desired_assets(vault, dict.fromkeys(keys) | values, template, omitted, github=installed_on_github)
         desired = json.loads(files[MANIFEST])["managed"]
         print(f"Cập nhật tài nguyên Base {manifest['version']} → {VERSION}")
     plan = management_plan(root, manifest, raw, desired, files, uninstall)
+    if uninstall and any(entry.path == CODEX_HOOK and entry.action == "conflict" for entry in plan):
+        raise BaseError("Cấu hình hook Codex đã được sửa. Giải quyết xung đột trước khi gỡ runner.")
+    if not uninstall:
+        plan = supplemental_plan(root, vault, files) + plan
     show_changes(plan)
     conflicts = any(entry.action == "conflict" for entry in plan)
     if conflicts and not uninstall:
@@ -693,10 +806,7 @@ def main(argv=None):
             remote_state = github_init.state(root, f"https://github.com/{slug}.git")
             github_info = (f"https://github.com/{slug}", remote_state[0])
         values, origins, vault, omitted = resolve_config(root, args, template, git_root, github_info)
-        files = desired_assets(vault, values, template, omitted)
-        if args.github:
-            for name in (*("git/" + hook for hook in github_init.HOOKS), "check-docs.py", "requirements-docs.txt"):
-                files[Path(".agent-system/hooks") / name] = (SOURCE / "hooks" / name).read_bytes()
+        files = desired_assets(vault, values, template, omitted, github=bool(args.github))
         plan = build_plan(root, files)
         show_plan(root, plan, values, origins)
         if any(entry.action == "conflict" for entry in plan):
